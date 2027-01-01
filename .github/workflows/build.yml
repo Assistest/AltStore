@@ -48,18 +48,42 @@ jobs:
 
       - name: Build unsigned AltStore.app (Classic)
         run: |
-          set -o pipefail
+          mkdir -p build
+          set +e
           xcodebuild build \
             -workspace AltStore.xcworkspace \
             -scheme AltStore \
             -configuration Release \
             -sdk iphoneos \
+            -destination "generic/platform=iOS" \
             -derivedDataPath build/DerivedData \
+            -quiet \
+            RUN_CLANG_STATIC_ANALYZER=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             AD_HOC_CODE_SIGNING_ALLOWED=YES \
-            ONLY_ACTIVE_ARCH=NO
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO > build/xcodebuild.log 2>&1
+          RC=$?
+          set -e
+          if [ $RC -ne 0 ]; then
+            echo "=== ERRORS ==="
+            grep -E "error:|fatal error:|BUILD FAILED|ld: " build/xcodebuild.log | tail -n 80 || true
+            echo "=== TAIL ==="
+            tail -n 60 build/xcodebuild.log
+            exit $RC
+          fi
+          echo "xcodebuild succeeded!"
+
+      - name: Upload build log (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: build/xcodebuild.log
+          if-no-files-found: ignore
 
       - name: Package unsigned IPA
         run: |
