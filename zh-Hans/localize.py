@@ -158,6 +158,24 @@ def patch_info_plist(path, en2zh, dry_run):
     return count
 
 
+def patch_xcode16_compat(root, dry_run):
+    """兼容 Xcode 16.4：将无用的 import Playgrounds 用 canImport 包裹，避免编译失败。"""
+    target = root / "AltStore" / "Extensions" / "TaskGroup+Collated.swift"
+    if not target.exists():
+        return 0
+    raw = target.read_text(encoding="utf-8")
+    if "#if canImport(Playgrounds)" in raw or "\nimport Playgrounds\n" not in raw:
+        return 0
+    updated = raw.replace(
+        "\nimport Playgrounds\n",
+        "\n#if canImport(Playgrounds)\nimport Playgrounds\n#endif\n",
+        1,
+    )
+    if not dry_run:
+        target.write_text(updated, encoding="utf-8")
+    return 1
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--dry-run", action="store_true", help="仅统计命中数，不修改文件")
@@ -165,6 +183,8 @@ def main():
 
     en2zh = json.loads(DICT_PATH.read_text(encoding="utf-8"))
     validate_placeholders(en2zh)
+
+    compat_hits = patch_xcode16_compat(ROOT, args.dry_run)
 
     ui_hits = 0
     ui_files = 0
@@ -200,7 +220,7 @@ def main():
     print(
         f"[{mode}] UI: {ui_hits} hits in {ui_files} files | "
         f"Swift NSLocalizedString: {swift_hits} hits in {swift_files} files | "
-        f"Info.plist: {plist_hits} hits"
+        f"Info.plist: {plist_hits} hits | Xcode16 compat: {compat_hits}"
     )
 
 
