@@ -34,6 +34,25 @@ jobs:
       - name: Apply zh-Hans localization patch
         run: python3 zh-Hans/localize.py
 
+      - name: Workaround Xcode 26 Clang warning-as-error in corecrypto
+        run: |
+          python3 - <<'EOF'
+          import pathlib
+          pbx = pathlib.Path("Dependencies/AltSign/Dependencies/corecrypto/corecrypto.xcodeproj/project.pbxproj")
+          if pbx.exists():
+              txt = pbx.read_text(encoding="utf-8")
+              updated = txt.replace("-Werror=conversion", "-Wno-error=conversion")
+              updated = updated.replace("GCC_TREAT_WARNINGS_AS_ERRORS = YES", "GCC_TREAT_WARNINGS_AS_ERRORS = NO")
+              pbx.write_text(updated, encoding="utf-8")
+              print("Patched corecrypto project.pbxproj")
+          cfile = pathlib.Path("Dependencies/AltSign/Dependencies/corecrypto/ccec448/src/cced448_scalar_mult.c")
+          if cfile.exists():
+              src = cfile.read_text(encoding="utf-8")
+              if "ssw = -ssw;" in src:
+                  cfile.write_text(src.replace("ssw = -ssw;", "ssw = (int8_t)(-ssw);"), encoding="utf-8")
+                  print("Patched cced448_scalar_mult.c")
+          EOF
+
       - name: Install CocoaPods (if needed)
         run: |
           if [ -f Podfile ] && [ ! -d Pods/Sparkle ]; then
