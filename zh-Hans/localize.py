@@ -176,6 +176,26 @@ def patch_xcode16_compat(root, dry_run):
     return 1
 
 
+def patch_database_migration_guard(root, dry_run):
+    """防止无 App Group 时 legacy 与目标路径相同导致 replaceItemAt 报 POSIX 22。"""
+    target = root / "AltStoreCore" / "Model" / "DatabaseManager.swift"
+    if not target.exists():
+        return 0
+    raw = target.read_text(encoding="utf-8")
+    old = 'if FileManager.default.fileExists(atPath: previousAppsDirectoryURL.path, isDirectory: nil)'
+    new = 'if previousAppsDirectoryURL.standardizedFileURL != appsDirectoryURL.standardizedFileURL && FileManager.default.fileExists(atPath: previousAppsDirectoryURL.path, isDirectory: nil)'
+    if old not in raw or new in raw:
+        return 0
+    updated = raw.replace(old, new, 1)
+    old_db = 'if FileManager.default.fileExists(atPath: previousDatabaseURL.path)'
+    new_db = 'if previousDatabaseURL.standardizedFileURL != databaseURL.standardizedFileURL && FileManager.default.fileExists(atPath: previousDatabaseURL.path)'
+    if old_db in updated and new_db not in updated:
+        updated = updated.replace(old_db, new_db, 1)
+    if not dry_run:
+        target.write_text(updated, encoding="utf-8")
+    return 1
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--dry-run", action="store_true", help="仅统计命中数，不修改文件")
@@ -185,6 +205,7 @@ def main():
     validate_placeholders(en2zh)
 
     compat_hits = patch_xcode16_compat(ROOT, args.dry_run)
+    compat_hits += patch_database_migration_guard(ROOT, args.dry_run)
 
     ui_hits = 0
     ui_files = 0

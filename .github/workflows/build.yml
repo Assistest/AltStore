@@ -121,7 +121,7 @@ jobs:
           path: build/xcodebuild.log
           if-no-files-found: ignore
 
-      - name: Package unsigned IPA
+      - name: Package IPA with embedded entitlements
         run: |
           APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/AltStore.app"
           if [ ! -d "$APP_PATH" ]; then
@@ -132,7 +132,17 @@ jobs:
           rm -rf build/ipa
           mkdir -p build/ipa/Payload
           cp -R "$APP_PATH" build/ipa/Payload/
-          find build/ipa/Payload/AltStore.app -name "_CodeSignature" -exec rm -rf {} + 2>/dev/null || true
+
+          # Ad-Hoc 嵌入 AltStore.entitlements（包含 group.com.rileytestut.AltStore），
+          # 这样 AltServer / Sideloadly 重签时才会正确申请并保留共享 App Group 权限！
+          if [ -d "build/ipa/Payload/AltStore.app/Frameworks" ]; then
+            find "build/ipa/Payload/AltStore.app/Frameworks" -maxdepth 1 \( -name "*.framework" -o -name "*.dylib" \) -exec codesign --force --sign - {} \;
+          fi
+          codesign --force --sign - --entitlements AltStore/AltStore.entitlements "build/ipa/Payload/AltStore.app"
+          echo "=== Embedded entitlements ==="
+          codesign -d --entitlements :- "build/ipa/Payload/AltStore.app"
+          codesign -d --entitlements :- "build/ipa/Payload/AltStore.app" | grep -q "group.com.rileytestut.AltStore"
+
           (cd build/ipa && zip -qry AltStore-Classic-zh-Hans.ipa Payload)
           ls -lh build/ipa/AltStore-Classic-zh-Hans.ipa
 
