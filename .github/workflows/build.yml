@@ -38,19 +38,36 @@ jobs:
         run: |
           python3 - <<'EOF'
           import pathlib
-          pbx = pathlib.Path("Dependencies/AltSign/Dependencies/corecrypto/corecrypto.xcodeproj/project.pbxproj")
+          cc_root = pathlib.Path("Dependencies/AltSign/Dependencies/corecrypto")
+          if not cc_root.exists():
+              print("corecrypto dir not found")
+              raise SystemExit(0)
+          # 1. 批量放宽所有 pbxproj 和 xcconfig 中的 -Werror=conversion / -Werror
+          for p in list(cc_root.rglob("*.pbxproj")) + list(cc_root.rglob("*.xcconfig")):
+              txt = p.read_text(encoding="utf-8", errors="ignore")
+              new = txt.replace("-Werror=conversion", "-Wno-error=conversion")
+              new = new.replace("-Werror=implicit-int-conversion-on-negation", "-Wno-error=implicit-int-conversion-on-negation")
+              new = new.replace("GCC_TREAT_WARNINGS_AS_ERRORS = YES", "GCC_TREAT_WARNINGS_AS_ERRORS = NO")
+              if new != txt:
+                  p.write_text(new, encoding="utf-8")
+                  print("Patched config:", p)
+          # 2. 批量修复所有 c/h 文件中的 ssw = -ssw; 窄化警告
+          for p in cc_root.rglob("*.c"):
+              txt = p.read_text(encoding="utf-8", errors="ignore")
+              if "ssw = -ssw;" in txt:
+                  p.write_text(txt.replace("ssw = -ssw;", "ssw = (int8_t)(-ssw);"), encoding="utf-8")
+                  print("Patched C file:", p)
+          # 3. 给 corecrypto_static 追加 -Wno-error=implicit-int-conversion-on-negation 兜底
+          pbx = cc_root / "corecrypto.xcodeproj/project.pbxproj"
           if pbx.exists():
               txt = pbx.read_text(encoding="utf-8")
-              updated = txt.replace("-Werror=conversion", "-Wno-error=conversion")
-              updated = updated.replace("GCC_TREAT_WARNINGS_AS_ERRORS = YES", "GCC_TREAT_WARNINGS_AS_ERRORS = NO")
-              pbx.write_text(updated, encoding="utf-8")
-              print("Patched corecrypto project.pbxproj")
-          cfile = pathlib.Path("Dependencies/AltSign/Dependencies/corecrypto/ccec448/src/cced448_scalar_mult.c")
-          if cfile.exists():
-              src = cfile.read_text(encoding="utf-8")
-              if "ssw = -ssw;" in src:
-                  cfile.write_text(src.replace("ssw = -ssw;", "ssw = (int8_t)(-ssw);"), encoding="utf-8")
-                  print("Patched cced448_scalar_mult.c")
+              if "implicit-int-conversion-on-negation" not in txt:
+                  txt = txt.replace(
+                      'WARNING_CFLAGS = (',
+                      'WARNING_CFLAGS = (\n\t\t\t\t\t"-Wno-error=implicit-int-conversion-on-negation",\n\t\t\t\t\t"-Wno-error=conversion",',
+                  )
+                  pbx.write_text(txt, encoding="utf-8")
+                  print("Injected WARNING_CFLAGS guard into corecrypto pbxproj")
           EOF
 
       - name: Install CocoaPods (if needed)
