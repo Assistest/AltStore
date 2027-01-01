@@ -1,0 +1,91 @@
+name: Build AltStore Classic (zh-Hans)
+
+on:
+  push:
+    branches:
+      - classic
+  workflow_dispatch:
+  schedule:
+    # 每周一 UTC 03:00 定时编译一次（搭配手动同步 upstream/classic 使用）
+    - cron: "0 3 * * 1"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Show Xcode version
+        run: |
+          xcodebuild -version
+          python3 --version
+
+      - name: Apply zh-Hans localization patch
+        run: python3 zh-Hans/localize.py
+
+      - name: Install CocoaPods (if needed)
+        run: |
+          if [ -f Podfile ] && [ ! -d Pods/Sparkle ]; then
+            pod install --repo-update || pod install
+          fi
+
+      - name: Resolve Swift Package dependencies
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -workspace AltStore.xcworkspace \
+            -scheme AltStore
+
+      - name: Build unsigned AltStore.app (Classic)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -workspace AltStore.xcworkspace \
+            -scheme AltStore \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            ONLY_ACTIVE_ARCH=NO
+
+      - name: Package unsigned IPA
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/AltStore.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "AltStore.app not found at $APP_PATH"
+            find build/DerivedData -name "*.app" -maxdepth 6
+            exit 1
+          fi
+          rm -rf build/ipa
+          mkdir -p build/ipa/Payload
+          cp -R "$APP_PATH" build/ipa/Payload/
+          find build/ipa/Payload/AltStore.app -name "_CodeSignature" -exec rm -rf {} + 2>/dev/null || true
+          (cd build/ipa && zip -qry AltStore-Classic-zh-Hans.ipa Payload)
+          ls -lh build/ipa/AltStore-Classic-zh-Hans.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AltStore-Classic-zh-Hans-ipa
+          path: build/ipa/AltStore-Classic-zh-Hans.ipa
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: classic-zh-${{ github.run_number }}
+          name: AltStore Classic 简体中文版 (#${{ github.run_number }})
+          files: build/ipa/AltStore-Classic-zh-Hans.ipa
+          body: |
+            基于 `classic` 分支构建的未签名 **AltStore Classic** 简体中文版 IPA。
+            下载后请使用 **AltServer（按住 Shift 点托盘图标 → Sideload .ipa...）** 或 **Sideloadly** 签名安装。
